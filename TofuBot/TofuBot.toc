@@ -2,14 +2,15 @@
 ## Title: TofuBot
 ## Notes: A command bar and windows for the bots in your group.
 ## Author: Christopher Denq
-## Version: 3.2
-## SavedVariables: TofuBotCommandBarConfig
+## Version: 3.3
+## SavedVariables: TofuBotCommandBarConfig, TofuBotMinimapConfig
 ## SavedVariablesPerCharacter: TofuBotCharConfig
 
 Bindings.lua
 Core.lua
 Commands.lua
 Bar.lua
+Minimap.lua
 Invite.lua
 Family.lua
 AutoBehaviors.lua

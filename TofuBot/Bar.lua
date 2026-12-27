@@ -300,7 +300,15 @@ function TofuBot.CloseBar()
 	TofuBotCloseWindows();
 	TofuBotCharConfig.hidden = true;
 	ShowIfWanted();
-	TofuBot.Print("The bar is closed. Type /tofubot to show it again.");
+	TofuBot.Print("The bar is closed. Click the TofuBot button by the minimap, or type /tofubot, to show it again.");
+end
+
+function TofuBot.ToggleBar()
+	if TofuBotCharConfig.hidden then
+		TofuBot.ShowBar();
+	else
+		TofuBot.CloseBar();
+	end
 end
 
 function TofuBot.StartBar()

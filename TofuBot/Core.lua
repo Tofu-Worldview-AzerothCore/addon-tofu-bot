@@ -1,5 +1,5 @@
 -- The shared table TofuBot: chat output, who the target is, and running a command by its id. Also the slash commands and the saved variables.
--- TofuBotCommandBarConfig (account): slot key to the id of the button the player put on that slot. TofuBotCharConfig (character): hidden, expanded.
+-- TofuBotCommandBarConfig (account): slot key to the id of the button the player put on that slot. TofuBotMinimapConfig (account): angle. TofuBotCharConfig (character): hidden, expanded.
 
 TofuBot = {};
 
@@ -143,13 +143,7 @@ end
 
 SLASH_TOFUBOT1 = "/tofubot";
 SLASH_TOFUBOT2 = "/tb";
-SlashCmdList["TOFUBOT"] = function()
-	if TofuBotCharConfig.hidden then
-		TofuBot.ShowBar();
-	else
-		TofuBot.CloseBar();
-	end
-end;
+SlashCmdList["TOFUBOT"] = function() TofuBot.ToggleBar(); end;
 
 SLASH_TOFUBOTCOMMAND1 = "/tbc";
 SlashCmdList["TOFUBOTCOMMAND"] = function(text)
@@ -182,6 +176,7 @@ starter:SetScript("OnEvent", function(self, event, name)
 		TofuBot.StartBar();
 	elseif name == "TofuBot" then
 		TofuBotCommandBarConfig = TofuBotCommandBarConfig or {};
+		TofuBotMinimapConfig = TofuBotMinimapConfig or {};
 		TofuBotCharConfig = TofuBotCharConfig or {};
 	end
 end);

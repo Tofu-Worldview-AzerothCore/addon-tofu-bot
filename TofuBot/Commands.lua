@@ -430,7 +430,7 @@ TofuBotCommands = {
 };
 
 -- The button at the right end of the bar: left click closes every TofuBot window, right click closes the bar.
-TofuBotCloseCommand = {id = 0, texture = [[Interface\RaidFrame\ReadyCheck-NotReady]], type = 0, realize = "TofuBotCloseWindows", clickText = "Left-click to close them", title = "Close Windows", help = "Closes every open bot window and menu.", detail = "After closing the bar, type /tofubot to show it again."};
+TofuBotCloseCommand = {id = 0, texture = [[Interface\RaidFrame\ReadyCheck-NotReady]], type = 0, realize = "TofuBotCloseWindows", clickText = "Left-click to close them", title = "Close Windows", help = "Closes every open bot window and menu.", detail = "After closing the bar, click the TofuBot button by the minimap to show it again."};
 
 -- Lookups built from the lists above.
 TofuBotCommandById = {};

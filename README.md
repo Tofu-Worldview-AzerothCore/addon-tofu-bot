@@ -10,7 +10,7 @@ A command bar for your own playerbots in World of Warcraft 3.3.5a, so you can le
 
 ## Install
 
-Copy the `TofuBot` folder into `Interface/AddOns`, restart the game, and type `/tofubot`.
+Copy the `TofuBot` folder into `Interface/AddOns` and restart the game. The button by the minimap, or `/tofubot`, shows and closes the bar.
 
 Requires [mod-tofubots-adjustments](https://github.com/Tofu-Worldview-AzerothCore/mod-tofubots-adjustments) on the server.
 
