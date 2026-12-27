@@ -1,0 +1,19 @@
+## Interface: 30300
+## Title: TofuBot
+## Notes: A command bar and windows for the bots in your group.
+## Author: Christopher Denq
+## Version: 3.0
+## SavedVariables: TofuBotCommandBarConfig
+## SavedVariablesPerCharacter: TofuBotCharConfig
+
+Bindings.lua
+Core.lua
+Commands.lua
+Bar.lua
+Invite.lua
+AutoBehaviors.lua
+Profession.lua
+Inventory.lua
+StrategyEditor.lua
+Spellbook.lua
+QuestItems.lua
