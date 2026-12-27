@@ -2,7 +2,7 @@
 ## Title: TofuBot
 ## Notes: A command bar and windows for the bots in your group.
 ## Author: Christopher Denq
-## Version: 3.0
+## Version: 3.1
 ## SavedVariables: TofuBotCommandBarConfig
 ## SavedVariablesPerCharacter: TofuBotCharConfig
 

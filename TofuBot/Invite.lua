@@ -1,6 +1,7 @@
 -- The two invite windows (Tofu Worldview): Invite Altbots and Invite ClassBots.
 -- The server's mod-tofubots-adjustments (BotInvite.cpp) sends what they show. Requests are ".tofuinvite ..." commands on the core's addon command channel; the answers are addon whispers with the prefix TofuInvite. Entries of one message are joined with "~", fields with "^".
 --   LB, LR<name^race^gender^class^level^item level^main role^off role^from^zone>, LE: the list. SB, SM<name> (his own bots), SU<name> (in use by someone else), SP<name> (joining), SC<a|h^class^role^count> (class bots in the group), SE: the state.
+--   FF<family name>: the families he founded, sent with the list. FR<asking character>^<character asked for>^<family, empty for a new one>^<its members>: someone asks his account into a family.
 -- Who is in the group comes from the client's own roster.
 
 local CMD_PREFIX = "AzerothCore";
@@ -17,7 +18,7 @@ local SOFT = {0.73, 0.71, 0.67};
 local GREEN = {0.37, 0.88, 0.37};
 local YELLOW = {1, 1, 0.4};
 
-local FROM_ACCOUNT, FROM_FRIEND, FROM_GUILD = 1, 2, 4;
+local FROM_ACCOUNT, FROM_FAMILY = 1, 2;
 
 local CLASS_ORDER = {1, 2, 3, 4, 5, 6, 7, 8, 9, 11};
 local CLASSES = {
@@ -75,10 +76,15 @@ local mine, used, joining, classCounts = {}, {}, {}, {};
 local inGroup = {};
 local counter = 0;
 local stateDue;
+local founded = {};         -- names of the families he founded
+
+local function SendCommand(command)
+	counter = (counter % 9999) + 1;
+	SendAddonMessage(CMD_PREFIX, string.format("i%04d%s", counter, command), "WHISPER", UnitName("player"));
+end
 
 local function Send(command)
-	counter = (counter % 9999) + 1;
-	SendAddonMessage(CMD_PREFIX, string.format("i%04dtofuinvite %s", counter, command), "WHISPER", UnitName("player"));
+	SendCommand("tofuinvite " .. command);
 end
 
 local function Split(text, mark)
@@ -108,22 +114,14 @@ local function ReadGroup()
 	end
 end
 
--- Everything that is true of a character, so a guilded alt of his own is under Guild and under Account.
-local function FromList(from)
-	local list = {};
-	if (bit.band(from, FROM_GUILD) > 0) then
-		list[#list + 1] = "Guild";
+-- Others only ever come to a GM.
+local function FromText(from)
+	if (from == FROM_ACCOUNT) then
+		return "Mine";
+	elseif (from == FROM_FAMILY) then
+		return "Family";
 	end
-	if (bit.band(from, FROM_FRIEND) > 0) then
-		list[#list + 1] = "Friend";
-	end
-	if (bit.band(from, FROM_ACCOUNT) > 0) then
-		list[#list + 1] = "Account";
-	end
-	if (#list == 0) then
-		list[1] = "Other";
-	end
-	return list;
+	return "Others";
 end
 
 -- None only when neither spec has talents: a missing second spec says nothing about the first.
@@ -498,6 +496,143 @@ local SIDE_CHOICES = {{"a", "Alliance"}, {"h", "Horde"}};
 local ROLE_CHOICES = {{"t", "Tank"}, {"h", "Healer"}, {"m", "mDPS"}, {"r", "rDPS"}};
 local ALT_ROLE_CHOICES = {{"t", "Tank"}, {"h", "Healer"}, {"m", "mDPS"}, {"r", "rDPS"}, {"o", "Other"}, {"n", "None"}};
 
+-- ---------------- Families
+
+local function RefreshList()
+	if (altWindow and altWindow:IsShown()) then
+		Send("list");
+	end
+end
+
+local asks = {};             -- open requests, the first one is on the screen
+local ShowAsk;
+
+local function Answer(word)
+	local ask = table.remove(asks, 1);
+	if (ask) then
+		SendCommand("family " .. word .. " " .. ask.asker);
+	end
+	ShowAsk();
+	RefreshList();
+end
+
+-- No Escape: it would count as a no.
+StaticPopupDialogs["TOFUBOT_FAMILY"] = {
+	text = "%s",
+	button1 = ACCEPT,
+	button2 = DECLINE,
+	button3 = "Block",
+	OnAccept = function() Answer("accept"); end,
+	OnCancel = function(self, data, reason)
+		if (reason == "clicked") then
+			Answer("decline");
+		end
+	end,
+	OnAlt = function() Answer("block"); end,
+	timeout = 0,
+	whileDead = 1,
+};
+
+local askTimer = CreateFrame("Frame");
+askTimer:Hide();
+askTimer:SetScript("OnUpdate", function(self)
+	self:Hide();
+	local ask = asks[1];
+	if (not ask or StaticPopup_Visible("TOFUBOT_FAMILY")) then
+		return;
+	end
+	local text = "|cffffd100" .. ask.asker .. "|r wants to bring |cffffd100" .. ask.character .. "|r along as a bot";
+	if (ask.family == "") then
+		text = text .. " and start a family with your account.";
+	else
+		text = text .. " and asks your account into the family |cffffd100" .. ask.family .. "|r, with " .. ask.members .. ".";
+	end
+	StaticPopup_Show("TOFUBOT_FAMILY", text .. "\n\nEveryone in a family can play each other's characters as bots, and use, sell, or destroy what they carry. " .. ask.asker .. " can ask more accounts into it later. You can leave at any time.");
+end);
+
+-- On the next frame, because a popup cannot be shown again while it is closing.
+ShowAsk = function()
+	askTimer:Show();
+end
+
+local function AddAsk(body)
+	local f = Split(body, "^");
+	if (#f < 4) then
+		return;
+	end
+	for _, ask in ipairs(asks) do
+		if (ask.asker == f[1]) then
+			return;
+		end
+	end
+	asks[#asks + 1] = {asker = f[1], character = f[2], family = f[3], members = f[4]};
+	ShowAsk();
+end
+
+local function NewButton(parent, text, width, tip)
+	local button = CreateFrame("Button", nil, parent);
+	button:SetWidth(width);
+	button:SetHeight(22);
+	Flat(button, 0.11, 0.11, 0.15, {0.33, 0.32, 0.29});
+	button.text = NewText(button, 12, WHITE, "CENTER");
+	button.text:SetPoint("CENTER", button, "CENTER", 0, 0);
+	button.text:SetWidth(width - 8);
+	button.text:SetHeight(14);
+	button.text:SetText(text);
+	button:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP");
+		GameTooltip:SetText(tip, 1, 1, 1, 1, true);
+		GameTooltip:Show();
+	end);
+	button:SetScript("OnLeave", function() GameTooltip:Hide(); end);
+	return button;
+end
+
+-- The row under the table: a name to bring along, the family its account is asked into, and the list of families.
+local function BuildAddRow(window)
+	local label = NewText(window, 12, GOLD);
+	label:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 18, 43);
+	label:SetText("Add by name");
+	local box = CreateFrame("EditBox", window:GetName() .. "Name", window, "InputBoxTemplate");
+	box:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 106, 39);
+	box:SetWidth(150);
+	box:SetHeight(20);
+	box:SetAutoFocus(false);
+	box:SetMaxLetters(12);
+
+	window.into = NewButton(window, "", 200, "The family a stranger's account is asked into. Click for the next one you founded.");
+	window.into:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 268, 38);
+	window.PaintInto = function(self)
+		if (self.intoIndex and not founded[self.intoIndex]) then
+			self.intoIndex = nil;
+		end
+		self.into.text:SetText("Into: " .. (self.intoIndex and founded[self.intoIndex] or "a new family"));
+	end;
+	window.into:SetScript("OnClick", function()
+		window.intoIndex = founded[(window.intoIndex or 0) + 1] and (window.intoIndex or 0) + 1 or nil;
+		window:PaintInto();
+	end);
+	window:PaintInto();
+
+	local function Add()
+		local name = string.gsub(box:GetText(), "%s", "");
+		if (name ~= "") then
+			Send("ask " .. name .. (window.intoIndex and " " .. founded[window.intoIndex] or ""));
+			box:SetText("");
+		end
+		box:ClearFocus();
+	end
+	local add = NewButton(window, "Add", 60, "Brings a character of yours or your family along. Anyone else's player is asked into the family first.");
+	add:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 476, 38);
+	add:SetScript("OnClick", Add);
+	box:SetScript("OnEnterPressed", Add);
+	box:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
+
+	local list = NewButton(window, "My families", 100, "Lists your families and open requests in chat.");
+	list:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 544, 38);
+	list:SetScript("OnClick", function() SendCommand("family list"); end);
+end
+
 -- ---------------- Invite Altbots
 
 local function BuildAltWindow()
@@ -520,7 +655,7 @@ local function BuildAltWindow()
 		{title = "iLevel", width = 62, center = true, value = function(e) return e.itemLevel; end, paint = function(e) return e.itemLevel, WHITE; end},
 		{title = "Main", width = 66, center = true, value = function(e) return ROLE_ORDER[e.main]; end, paint = function(e) return ROLES[e.main], WHITE; end},
 		{title = "Off", width = 66, center = true, value = function(e) return ROLE_ORDER[e.off]; end, paint = function(e) return e.off ~= "n" and ROLES[e.off] or "", SOFT; end},
-		{title = "From", width = 140, value = function(e) return e.fromText; end, paint = function(e) return e.fromText, SOFT; end},
+		{title = "From", width = 140, value = function(e) return e.from; end, paint = function(e) return e.from, SOFT; end},
 		{title = "Zone", width = 188, value = function(e) return e.zone; end, paint = function(e) return e.zone, SOFT; end},
 	};
 	window.tint = function(e)
@@ -536,7 +671,7 @@ local function BuildAltWindow()
 
 	local top = BuildFilters(window, {
 		{"side", "Faction", SIDE_CHOICES, dark = OtherSide()},
-		{"from", "From", {{"Guild", "Guild"}, {"Friend", "Friend"}, {"Account", "Account"}, {"Other", "Other"}}, dark = {Friend = true, Account = true, Other = true}},
+		{"from", "From", {{"Mine", "Mine"}, {"Family", "Family"}, {"Others", "Others (GM)"}}, dark = {Others = true}},
 		{"class", "Class", ClassChoices()},
 		{"role", "Role", ALT_ROLE_CHOICES, dark = {o = true, n = true}},
 	}, width);
@@ -570,7 +705,8 @@ local function BuildAltWindow()
 			Send("add " .. e.name);
 		end
 	end;
-	BuildTable(window, top + 8, 38, width, height);
+	BuildTable(window, top + 8, 68, width, height);
+	BuildAddRow(window);
 
 	window.Refresh = function(self)
 		self.shown = {};
@@ -579,7 +715,7 @@ local function BuildAltWindow()
 			if (inGroup[e.name] and not used[e.name]) then
 				grouped = grouped + 1;
 			end
-			if (not used[e.name] and FilterAllows(self, "side", e.side) and FilterAllows(self, "from", unpack(e.from)) and FilterAllows(self, "class", e.classId) and FilterAllows(self, "role", unpack(e.roles))) then
+			if (not used[e.name] and FilterAllows(self, "side", e.side) and FilterAllows(self, "from", e.from) and FilterAllows(self, "class", e.classId) and FilterAllows(self, "role", unpack(e.roles))) then
 				table.insert(self.shown, e);
 			end
 		end
@@ -696,13 +832,13 @@ local function AddCharacters(body)
 	for _, text in ipairs(Split(body, "~")) do
 		local f = Split(text, "^");
 		local race, classId = tonumber(f[2]), tonumber(f[4]);
-		local from = FromList(tonumber(f[9]) or 0);
+		local from = FromText(tonumber(f[9]) or 0);
 		local main, off = ROLES[f[7]] and f[7] or "n", ROLES[f[8]] and f[8] or "n";
 		if (#f >= 10 and RACES[race] and CLASSES[classId]) then
 			table.insert(incoming, {
 				name = f[1], race = race, raceName = RACES[race].name, side = RACES[race].side, gender = tonumber(f[3]) or 0,
 				classId = classId, className = CLASSES[classId].name, level = tonumber(f[5]) or 0, itemLevel = tonumber(f[6]) or 0,
-				main = main, off = off, roles = RoleList(main, off), from = from, fromText = table.concat(from, ", "), zone = f[10],
+				main = main, off = off, roles = RoleList(main, off), from = from, zone = f[10],
 			});
 		end
 	end
@@ -710,8 +846,15 @@ end
 
 local function OnServerMessage(message)
 	local kind, body = string.sub(message, 1, 2), string.sub(message, 3);
-	if (kind == "LB") then
+	if (kind == "FR") then
+		AddAsk(body);
+	elseif (kind == "LB") then
 		incoming = {};
+		founded = {};
+	elseif (kind == "FF" and incoming) then
+		for _, name in ipairs(Split(body, "~")) do
+			founded[#founded + 1] = name;
+		end
 	elseif (kind == "LR" and incoming) then
 		AddCharacters(body);
 	elseif (kind == "LE" and incoming) then
@@ -720,6 +863,9 @@ local function OnServerMessage(message)
 			e.order = i;
 		end
 		roster, incoming, received = incoming, nil, true;
+		if (altWindow) then
+			altWindow:PaintInto();
+		end
 		RefreshShown();
 	elseif (kind == "SB") then
 		stateIn = {SM = {}, SU = {}, SP = {}, SC = {}};
