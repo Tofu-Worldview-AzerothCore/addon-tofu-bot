@@ -1,6 +1,7 @@
 -- The two invite windows (Tofu Worldview): Invite Altbots and Invite ClassBots.
 -- The server's mod-tofubots-adjustments (BotInvite.cpp) sends what they show. Requests are ".tofuinvite ..." commands on the core's addon command channel; the answers are addon whispers with the prefix TofuInvite. Entries of one message are joined with "~", fields with "^". The Families window is in Family.lua.
---   LB, LR<name^race^gender^class^level^item level^main role^off role^from^zone>, LE: the list. SB, SM<name> (his own bots), SU<name> (in use by someone else), SP<name> (joining), SC<a|h^class^role^count> (class bots in the group), SE: the state.
+--   LB, LR<name^race^gender^class^level^item level^main role^off role^from^zone^challenge>, LE: the list. SB, SM<name> (his own bots), SU<name> (in use by someone else), SP<name> (joining), SC<a|h^class^role^count> (class bots in the group), SX<challenge^reason> (whom his challenges or his group keep out now), SE: the state.
+--   challenge: f never took one, r runs one, d finished one, q has not answered whether it takes any, w was never played.
 -- Who is in the group comes from the client's own roster.
 
 local CMD_PREFIX = "AzerothCore";
@@ -52,6 +53,10 @@ local CREST_PART = 0.62;     -- the crest fills the top left of its picture
 local GROUP_TINT = {0.16, 0.45, 0.18, 0.55};
 local JOIN_TINT = {0.50, 0.46, 0.10, 0.50};
 local ROLES = {t = "Tank", h = "Healer", m = "mDPS", r = "rDPS", o = "Other", n = "None"};
+local CHALLENGES = {r = "Running", d = "Finished", f = "Free", q = "Not chosen", w = "Never played"};
+local CHALLENGE_ORDER = {r = 1, d = 2, f = 3, q = 4, w = 5};
+local FILTER_LEFT = 90;      -- where the filter buttons start
+local BLOCKED_ALPHA = 0.45;
 local ROLE_ORDER = {t = 1, h = 2, m = 3, r = 4, o = 5, n = 6};
 -- What the server can roll per class and role (BotInvite.cpp, ROLE_SPECS, those with a chance above 0 in the live playerbots.conf: no Subtlety).
 local CLASS_ROLES = {
@@ -71,7 +76,7 @@ local altWindow, classWindow;
 local roster = {};           -- the list, one table per character
 local received = false;      -- a list has arrived since login
 local incoming, stateIn;     -- the list and the state being received
-local mine, used, joining, classCounts = {}, {}, {}, {};
+local mine, used, joining, classCounts, keptOut = {}, {}, {}, {}, {};
 local inGroup = {};
 local counter = 0;
 local stateDue;
@@ -198,7 +203,7 @@ local function BuildFilters(window, groups, width)
 		local label = NewText(window, 12, GOLD);
 		label:SetPoint("TOPLEFT", window, "TOPLEFT", 18, y - 5);
 		label:SetText(group[2]);
-		local x = 76;
+		local x = FILTER_LEFT;
 		for _, choice in ipairs(group[3]) do
 			local button = CreateFrame("Button", nil, window);
 			button.text = NewText(button, 12, WHITE, "CENTER");
@@ -207,7 +212,7 @@ local function BuildFilters(window, groups, width)
 			button.color = choice[3];
 			local w = math.ceil(button.text:GetStringWidth() or 40) + 16;
 			if (x + w > width - 16) then
-				x = 76;
+				x = FILTER_LEFT;
 				y = y - 26;
 			end
 			button:SetWidth(w);
@@ -244,7 +249,7 @@ local function BuildFilters(window, groups, width)
 		y = y - 26;
 	end
 	local hint = NewText(window, 11, SOFT);
-	hint:SetPoint("TOPLEFT", window, "TOPLEFT", 76, y - 1);
+	hint:SetPoint("TOPLEFT", window, "TOPLEFT", FILTER_LEFT, y - 1);
 	hint:SetText("Left-click a filter to show or hide it; right-click to show only that one.");
 	return -y + 16;
 end
@@ -295,6 +300,7 @@ local function PaintRows(window)
 					cell.text:SetTextColor(color[1], color[2], color[3]);
 				end
 			end
+			row:SetAlpha(window.blocked(entry) and BLOCKED_ALPHA or 1);
 			local tint = window.tint(entry);
 			if (tint) then
 				row.tint:SetTexture(tint[1], tint[2], tint[3], tint[4]);
@@ -313,7 +319,7 @@ local function PaintRows(window)
 end
 
 -- columns: { {title, width, value = sort value, paint = ..., icons = how many pictures (none), text = false for pictures alone, center = true}, ... }
--- paint(entry, icons) draws the pictures and returns the text and its color. window.tint(entry) gives the row's background, or nil.
+-- paint(entry, icons) draws the pictures and returns the text and its color. window.tint(entry) gives the row's background, or nil. window.blocked(entry) says why it cannot be invited now, or nil; the row is dim then.
 local function BuildTable(window, top, bottom, width, height)
 	local box = CreateFrame("Frame", nil, window);
 	box:SetPoint("TOPLEFT", window, "TOPLEFT", 16, -top);
@@ -548,6 +554,19 @@ end
 
 -- ---------------- Invite Altbots
 
+-- Why a character cannot be invited now because of challenges, a sentence, or nil.
+local function BlockedText(e)
+	if (inGroup[e.name]) then
+		return nil;
+	elseif (e.challenge == "w") then
+		return "Never logged in. Play it once first.";
+	elseif (e.challenge == "q") then
+		return "It has not answered whether it takes challenges. Log in to it and answer in the Journal.";
+	elseif (keptOut[e.challenge]) then
+		return string.upper(string.sub(keptOut[e.challenge], 1, 1)) .. string.sub(keptOut[e.challenge], 2) .. ", and " .. e.name .. (e.challenge == "r" and " is on a challenge." or e.challenge == "f" and " is not a Challenge Character." or " finished one.");
+	end
+end
+
 local function BuildAltWindow()
 	local width, height = 900, 640;
 	local window = BuildWindow("TofuBotInviteAltbots", "Invite Altbots", width, height, "Left-click to log in and invite; right-click to uninvite and log out.");
@@ -568,8 +587,9 @@ local function BuildAltWindow()
 		{title = "iLevel", width = 62, center = true, value = function(e) return e.itemLevel; end, paint = function(e) return e.itemLevel, WHITE; end},
 		{title = "Main", width = 66, center = true, value = function(e) return ROLE_ORDER[e.main]; end, paint = function(e) return ROLES[e.main], WHITE; end},
 		{title = "Off", width = 66, center = true, value = function(e) return ROLE_ORDER[e.off]; end, paint = function(e) return e.off ~= "n" and ROLES[e.off] or "", SOFT; end},
-		{title = "From", width = 140, value = function(e) return e.from; end, paint = function(e) return e.from, SOFT; end},
-		{title = "Zone", width = 188, value = function(e) return e.zone; end, paint = function(e) return e.zone, SOFT; end},
+		{title = "Challenge", width = 90, value = function(e) return CHALLENGE_ORDER[e.challenge]; end, paint = function(e) return CHALLENGES[e.challenge], SOFT; end},
+		{title = "From", width = 80, value = function(e) return e.from; end, paint = function(e) return e.from, SOFT; end},
+		{title = "Zone", width = 158, value = function(e) return e.zone; end, paint = function(e) return e.zone, SOFT; end},
 	};
 	window.tint = function(e)
 		if (inGroup[e.name]) then
@@ -578,6 +598,7 @@ local function BuildAltWindow()
 			return JOIN_TINT;
 		end
 	end;
+	window.blocked = BlockedText;
 	window.sortColumn = 2;
 	window.sortDown = false;
 	window.shown = {};
@@ -587,6 +608,7 @@ local function BuildAltWindow()
 		{"from", "From", {{"Mine", "Mine"}, {"Family", "Family"}, {"Shared", "Shared"}, {"Others", "Others (GM)"}}, dark = {Others = true}},
 		{"class", "Class", ClassChoices()},
 		{"role", "Role", ALT_ROLE_CHOICES, dark = {o = true, n = true}},
+		{"challenge", "Challenge", {{"r", "Running"}, {"d", "Finished"}, {"f", "Free"}, {"new", "Not chosen yet"}}},
 	}, width);
 	window.tip = function(row)
 		local e = row.entry;
@@ -607,6 +629,10 @@ local function BuildAltWindow()
 			state = "Online as your bot, not in your group.";
 		end
 		GameTooltip:AddLine(state, 0.7, 0.7, 0.7);
+		local blocked = BlockedText(e);
+		if (blocked) then
+			GameTooltip:AddLine(blocked, 1, 0.3, 0.3, 1);
+		end
 		GameTooltip:Show();
 	end;
 	window.click = function(e, button)
@@ -628,7 +654,7 @@ local function BuildAltWindow()
 			if (inGroup[e.name] and not used[e.name]) then
 				grouped = grouped + 1;
 			end
-			if (not used[e.name] and FilterAllows(self, "side", e.side) and FilterAllows(self, "from", e.from) and FilterAllows(self, "class", e.classId) and FilterAllows(self, "role", unpack(e.roles))) then
+			if (not used[e.name] and FilterAllows(self, "side", e.side) and FilterAllows(self, "from", e.from) and FilterAllows(self, "class", e.classId) and FilterAllows(self, "role", unpack(e.roles)) and FilterAllows(self, "challenge", CHALLENGE_ORDER[e.challenge] > 3 and "new" or e.challenge)) then
 				table.insert(self.shown, e);
 			end
 		end
@@ -673,6 +699,8 @@ local function BuildClassWindow()
 		end},
 	};
 	window.tint = function(e) return Count(e) > 0 and GROUP_TINT or nil; end;
+	-- A class bot counts as a character that never took a challenge.
+	window.blocked = function(e) return Count(e) == 0 and keptOut.f or nil; end;
 	window.sortColumn = 1;
 	window.sortDown = false;
 	window.shown = {};
@@ -699,6 +727,9 @@ local function BuildClassWindow()
 		GameTooltip:AddLine(e.className .. ", " .. ROLES[e.role], color[1], color[2], color[3]);
 		GameTooltip:AddLine("Rolls " .. e.specs .. ".", 1, 1, 1);
 		GameTooltip:AddLine("Uninvite a class bot to log it out.", 0.7, 0.7, 0.7);
+		if (window.blocked(e)) then
+			GameTooltip:AddLine(string.upper(string.sub(keptOut.f, 1, 1)) .. string.sub(keptOut.f, 2) .. ", and class bots are not Challenge Characters.", 1, 0.3, 0.3, 1);
+		end
 		GameTooltip:Show();
 	end;
 	window.click = function(e, button)
@@ -751,7 +782,7 @@ local function AddCharacters(body)
 			table.insert(incoming, {
 				name = f[1], race = race, raceName = RACES[race].name, side = RACES[race].side, gender = tonumber(f[3]) or 0,
 				classId = classId, className = CLASSES[classId].name, level = tonumber(f[5]) or 0, itemLevel = tonumber(f[6]) or 0,
-				main = main, off = off, roles = RoleList(main, off), from = from, zone = f[10],
+				main = main, off = off, roles = RoleList(main, off), from = from, zone = f[10], challenge = CHALLENGES[f[11]] and f[11] or "f",
 			});
 		end
 	end
@@ -771,9 +802,9 @@ local function OnServerMessage(message)
 		roster, incoming, received = incoming, nil, true;
 		RefreshShown();
 	elseif (kind == "SB") then
-		stateIn = {SM = {}, SU = {}, SP = {}, SC = {}};
+		stateIn = {SM = {}, SU = {}, SP = {}, SC = {}, SX = {}};
 	elseif (kind == "SE" and stateIn) then
-		mine, used, joining, classCounts, stateIn = stateIn.SM, stateIn.SU, stateIn.SP, stateIn.SC, nil;
+		mine, used, joining, classCounts, keptOut, stateIn = stateIn.SM, stateIn.SU, stateIn.SP, stateIn.SC, stateIn.SX, nil;
 		ReadGroup();
 		RefreshShown();
 	elseif (kind == "SC" and stateIn) then
@@ -781,6 +812,13 @@ local function OnServerMessage(message)
 			local key, count = string.match(text, "^(.+)%^(%d+)$");
 			if (key) then
 				stateIn.SC[key] = tonumber(count);
+			end
+		end
+	elseif (kind == "SX" and stateIn) then
+		for _, text in ipairs(Split(body, "~")) do
+			local side, reason = string.match(text, "^(%a)%^(.+)$");
+			if (side) then
+				stateIn.SX[side] = reason;
 			end
 		end
 	elseif (stateIn and stateIn[kind]) then
