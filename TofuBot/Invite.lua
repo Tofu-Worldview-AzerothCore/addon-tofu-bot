@@ -1,7 +1,6 @@
 -- The two invite windows (Tofu Worldview): Invite Altbots and Invite ClassBots.
--- The server's mod-tofubots-adjustments (BotInvite.cpp) sends what they show. Requests are ".tofuinvite ..." commands on the core's addon command channel; the answers are addon whispers with the prefix TofuInvite. Entries of one message are joined with "~", fields with "^".
+-- The server's mod-tofubots-adjustments (BotInvite.cpp) sends what they show. Requests are ".tofuinvite ..." commands on the core's addon command channel; the answers are addon whispers with the prefix TofuInvite. Entries of one message are joined with "~", fields with "^". The Families window is in Family.lua.
 --   LB, LR<name^race^gender^class^level^item level^main role^off role^from^zone>, LE: the list. SB, SM<name> (his own bots), SU<name> (in use by someone else), SP<name> (joining), SC<a|h^class^role^count> (class bots in the group), SE: the state.
---   FF<family name>: the families he founded, sent with the list. FR<asking character>^<character asked for>^<family, empty for a new one>^<its members>: someone asks his account into a family.
 -- Who is in the group comes from the client's own roster.
 
 local CMD_PREFIX = "AzerothCore";
@@ -18,7 +17,7 @@ local SOFT = {0.73, 0.71, 0.67};
 local GREEN = {0.37, 0.88, 0.37};
 local YELLOW = {1, 1, 0.4};
 
-local FROM_ACCOUNT, FROM_FAMILY = 1, 2;
+local FROM_ACCOUNT, FROM_FAMILY, FROM_SHARED = 1, 2, 4;
 
 local CLASS_ORDER = {1, 2, 3, 4, 5, 6, 7, 8, 9, 11};
 local CLASSES = {
@@ -76,7 +75,6 @@ local mine, used, joining, classCounts = {}, {}, {}, {};
 local inGroup = {};
 local counter = 0;
 local stateDue;
-local founded = {};         -- names of the families he founded
 
 local function SendCommand(command)
 	counter = (counter % 9999) + 1;
@@ -120,6 +118,8 @@ local function FromText(from)
 		return "Mine";
 	elseif (from == FROM_FAMILY) then
 		return "Family";
+	elseif (from == FROM_SHARED) then
+		return "Shared";
 	end
 	return "Others";
 end
@@ -452,8 +452,27 @@ local function BuildWindow(name, title, width, height, footer)
 	return window;
 end
 
+local function NewButton(parent, text, width, tip)
+	local button = CreateFrame("Button", nil, parent);
+	button:SetWidth(width);
+	button:SetHeight(22);
+	Flat(button, 0.11, 0.11, 0.15, {0.33, 0.32, 0.29});
+	button.text = NewText(button, 12, WHITE, "CENTER");
+	button.text:SetPoint("CENTER", button, "CENTER", 0, 0);
+	button.text:SetWidth(width - 8);
+	button.text:SetHeight(14);
+	button.text:SetText(text);
+	button:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP");
+		GameTooltip:SetText(tip, 1, 1, 1, 1, true);
+		GameTooltip:Show();
+	end);
+	button:SetScript("OnLeave", function() GameTooltip:Hide(); end);
+	return button;
+end
+
 -- The same look for other windows (AutoBehaviors.lua).
-TofuBotWindowParts = {Text = NewText, Flat = Flat, Window = BuildWindow};
+TofuBotWindowParts = {Text = NewText, Flat = Flat, Window = BuildWindow, Button = NewButton, Split = Split, Command = SendCommand};
 
 local function SetIcon(texture, path)
 	texture:SetTexture(path);
@@ -496,99 +515,7 @@ local SIDE_CHOICES = {{"a", "Alliance"}, {"h", "Horde"}};
 local ROLE_CHOICES = {{"t", "Tank"}, {"h", "Healer"}, {"m", "mDPS"}, {"r", "rDPS"}};
 local ALT_ROLE_CHOICES = {{"t", "Tank"}, {"h", "Healer"}, {"m", "mDPS"}, {"r", "rDPS"}, {"o", "Other"}, {"n", "None"}};
 
--- ---------------- Families
-
-local function RefreshList()
-	if (altWindow and altWindow:IsShown()) then
-		Send("list");
-	end
-end
-
-local asks = {};             -- open requests, the first one is on the screen
-local ShowAsk;
-
-local function Answer(word)
-	local ask = table.remove(asks, 1);
-	if (ask) then
-		SendCommand("family " .. word .. " " .. ask.asker);
-	end
-	ShowAsk();
-	RefreshList();
-end
-
--- No Escape: it would count as a no.
-StaticPopupDialogs["TOFUBOT_FAMILY"] = {
-	text = "%s",
-	button1 = ACCEPT,
-	button2 = DECLINE,
-	button3 = "Block",
-	OnAccept = function() Answer("accept"); end,
-	OnCancel = function(self, data, reason)
-		if (reason == "clicked") then
-			Answer("decline");
-		end
-	end,
-	OnAlt = function() Answer("block"); end,
-	timeout = 0,
-	whileDead = 1,
-};
-
-local askTimer = CreateFrame("Frame");
-askTimer:Hide();
-askTimer:SetScript("OnUpdate", function(self)
-	self:Hide();
-	local ask = asks[1];
-	if (not ask or StaticPopup_Visible("TOFUBOT_FAMILY")) then
-		return;
-	end
-	local text = "|cffffd100" .. ask.asker .. "|r wants to bring |cffffd100" .. ask.character .. "|r along as a bot";
-	if (ask.family == "") then
-		text = text .. " and start a family with your account.";
-	else
-		text = text .. " and asks your account into the family |cffffd100" .. ask.family .. "|r, with " .. ask.members .. ".";
-	end
-	StaticPopup_Show("TOFUBOT_FAMILY", text .. "\n\nEveryone in a family can play each other's characters as bots, and use, sell, or destroy what they carry. " .. ask.asker .. " can ask more accounts into it later. You can leave at any time.");
-end);
-
--- On the next frame, because a popup cannot be shown again while it is closing.
-ShowAsk = function()
-	askTimer:Show();
-end
-
-local function AddAsk(body)
-	local f = Split(body, "^");
-	if (#f < 4) then
-		return;
-	end
-	for _, ask in ipairs(asks) do
-		if (ask.asker == f[1]) then
-			return;
-		end
-	end
-	asks[#asks + 1] = {asker = f[1], character = f[2], family = f[3], members = f[4]};
-	ShowAsk();
-end
-
-local function NewButton(parent, text, width, tip)
-	local button = CreateFrame("Button", nil, parent);
-	button:SetWidth(width);
-	button:SetHeight(22);
-	Flat(button, 0.11, 0.11, 0.15, {0.33, 0.32, 0.29});
-	button.text = NewText(button, 12, WHITE, "CENTER");
-	button.text:SetPoint("CENTER", button, "CENTER", 0, 0);
-	button.text:SetWidth(width - 8);
-	button.text:SetHeight(14);
-	button.text:SetText(text);
-	button:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_TOP");
-		GameTooltip:SetText(tip, 1, 1, 1, 1, true);
-		GameTooltip:Show();
-	end);
-	button:SetScript("OnLeave", function() GameTooltip:Hide(); end);
-	return button;
-end
-
--- The row under the table: a name to bring along, the family its account is asked into, and the list of families.
+-- The row under the table: a name to bring along, and the Families window.
 local function BuildAddRow(window)
 	local label = NewText(window, 12, GOLD);
 	label:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 18, 43);
@@ -600,37 +527,23 @@ local function BuildAddRow(window)
 	box:SetAutoFocus(false);
 	box:SetMaxLetters(12);
 
-	window.into = NewButton(window, "", 200, "The family a stranger's account is asked into. Click for the next one you founded.");
-	window.into:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 268, 38);
-	window.PaintInto = function(self)
-		if (self.intoIndex and not founded[self.intoIndex]) then
-			self.intoIndex = nil;
-		end
-		self.into.text:SetText("Into: " .. (self.intoIndex and founded[self.intoIndex] or "a new family"));
-	end;
-	window.into:SetScript("OnClick", function()
-		window.intoIndex = founded[(window.intoIndex or 0) + 1] and (window.intoIndex or 0) + 1 or nil;
-		window:PaintInto();
-	end);
-	window:PaintInto();
-
 	local function Add()
 		local name = string.gsub(box:GetText(), "%s", "");
 		if (name ~= "") then
-			Send("ask " .. name .. (window.intoIndex and " " .. founded[window.intoIndex] or ""));
+			Send("ask " .. name);
 			box:SetText("");
 		end
 		box:ClearFocus();
 	end
-	local add = NewButton(window, "Add", 60, "Brings a character of yours or your family along. Anyone else's player is asked into the family first.");
-	add:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 476, 38);
+	local add = NewButton(window, "Add", 60, "Brings a character along that is yours, your families', or shared with you. Anyone else's player is asked to share first.");
+	add:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 268, 38);
 	add:SetScript("OnClick", Add);
 	box:SetScript("OnEnterPressed", Add);
 	box:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
 
-	local list = NewButton(window, "My families", 100, "Lists your families and open requests in chat.");
-	list:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 544, 38);
-	list:SetScript("OnClick", function() SendCommand("family list"); end);
+	local families = NewButton(window, "Families and Shares", 150, "Opens the window with your families and one-way shares.");
+	families:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 336, 38);
+	families:SetScript("OnClick", function() CommandShowFamilies(); end);
 end
 
 -- ---------------- Invite Altbots
@@ -671,7 +584,7 @@ local function BuildAltWindow()
 
 	local top = BuildFilters(window, {
 		{"side", "Faction", SIDE_CHOICES, dark = OtherSide()},
-		{"from", "From", {{"Mine", "Mine"}, {"Family", "Family"}, {"Others", "Others (GM)"}}, dark = {Others = true}},
+		{"from", "From", {{"Mine", "Mine"}, {"Family", "Family"}, {"Shared", "Shared"}, {"Others", "Others (GM)"}}, dark = {Others = true}},
 		{"class", "Class", ClassChoices()},
 		{"role", "Role", ALT_ROLE_CHOICES, dark = {o = true, n = true}},
 	}, width);
@@ -846,15 +759,8 @@ end
 
 local function OnServerMessage(message)
 	local kind, body = string.sub(message, 1, 2), string.sub(message, 3);
-	if (kind == "FR") then
-		AddAsk(body);
-	elseif (kind == "LB") then
+	if (kind == "LB") then
 		incoming = {};
-		founded = {};
-	elseif (kind == "FF" and incoming) then
-		for _, name in ipairs(Split(body, "~")) do
-			founded[#founded + 1] = name;
-		end
 	elseif (kind == "LR" and incoming) then
 		AddCharacters(body);
 	elseif (kind == "LE" and incoming) then
@@ -863,9 +769,6 @@ local function OnServerMessage(message)
 			e.order = i;
 		end
 		roster, incoming, received = incoming, nil, true;
-		if (altWindow) then
-			altWindow:PaintInto();
-		end
 		RefreshShown();
 	elseif (kind == "SB") then
 		stateIn = {SM = {}, SU = {}, SP = {}, SC = {}};
@@ -933,6 +836,13 @@ function CommandShowInviteClassBot()
 		BuildClassWindow();
 	end
 	Toggle(classWindow);
+end
+
+-- Someone began or stopped sharing with him (Family.lua).
+function TofuBotRefreshInviteAltbots()
+	if (altWindow and altWindow:IsShown()) then
+		Send("list");
+	end
 end
 
 function TofuBotHideInviteWindows()

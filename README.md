@@ -6,6 +6,7 @@ A command bar for your own playerbots in World of Warcraft 3.3.5a, so you can le
 - Orders go to the bot you target, or to the whole group when you target none.
 - Windows show a bot's gear, bags, spells, professions, role, and automatic behaviors.
 - Two windows invite your other characters and class bots.
+- A window shows which accounts share their characters with each other.
 
 ## Install
 

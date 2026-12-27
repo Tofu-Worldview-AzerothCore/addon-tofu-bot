@@ -339,6 +339,7 @@ end
 function TofuBotCloseWindows()
 	menu:Hide();
 	TofuBotHideInviteWindows();
+	TofuBotHideFamilies();
 	TofuBotHideAutoBehaviors();
 	TofuBotHideProfession();
 	TofuBotHideInventory();
