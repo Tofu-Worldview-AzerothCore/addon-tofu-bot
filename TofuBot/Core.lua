@@ -1,5 +1,5 @@
 -- The shared table TofuBot: chat output, who the target is, and running a command by its id. Also the slash commands and the saved variables.
--- TofuBotCommandBarConfig (account): slot key to the id of the button the player put on that slot. TofuBotMinimapConfig (account): angle. TofuBotCharConfig (character): hidden, expanded.
+-- TofuBotCommandBarConfig (account): slot key to the id of the button the player put on that slot. TofuBotMinimapConfig (account): angle. TofuBotCharConfig (character): hidden, expanded, left and bottom (the place of the bar).
 
 TofuBot = {};
 

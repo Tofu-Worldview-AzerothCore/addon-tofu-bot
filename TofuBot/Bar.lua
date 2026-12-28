@@ -9,7 +9,7 @@ local ARROW_SIZE = 16;
 local MENU_PITCH = 34;
 local MENU_ROWS = 10;        -- a flyout with more buttons gets another column
 local MENU_GAP = 8;          -- from the slot to its flyout, so the flyout clears the bar's edge
-local FIRST_X, FIRST_Y = -230, 100;
+local FIRST_RIGHT, FIRST_BOTTOM = 230, 100; -- a new character's bar: from the right edge of the screen to the short bar, and from the bottom
 
 local GOLD = {1, 0.82, 0};
 local WHITE = {1, 1, 1};
@@ -141,8 +141,23 @@ bar:SetBackdropColor(0, 0, 0, 0.2);
 bar:EnableMouse(true);
 bar:SetMovable(true);
 bar:RegisterForDrag("LeftButton");
-bar:SetScript("OnDragStart", bar.StartMoving);
-bar:SetScript("OnDragStop", bar.StopMovingOrSizing);
+
+-- The place is kept in TofuBotCharConfig alone. Moving a frame makes the client keep it in its layout cache too, so that is turned off after every move.
+local function StopDrag()
+	if not bar.dragging then
+		return;
+	end
+	bar.dragging = nil;
+	bar:StopMovingOrSizing();
+	bar:SetUserPlaced(false);
+	TofuBotCharConfig.left, TofuBotCharConfig.bottom = bar:GetLeft(), bar:GetBottom();
+end
+
+bar:SetScript("OnDragStart", function()
+	bar.dragging = true;
+	bar:StartMoving();
+end);
+bar:SetScript("OnDragStop", StopDrag);
 
 local menu = CreateFrame("Frame", nil, bar);
 menu:Hide();
@@ -151,8 +166,8 @@ menu:SetWidth(SIZE);
 menu:SetHeight(SIZE);
 
 -- A bar hidden in the middle of a drag would stay on the cursor.
-bar:SetScript("OnHide", function(self)
-	self:StopMovingOrSizing();
+bar:SetScript("OnHide", function()
+	StopDrag();
 	menu:Hide();
 end);
 
@@ -228,19 +243,21 @@ local function WidthFor(count)
 	return MARGIN + count * PITCH + SIZE + MARGIN + ARROW_SIZE + MARGIN;
 end
 
--- Without a parent the bar is measured in unscaled units, so the screen's width has to be too.
+-- Where the bar was dropped, or the first place, moved as far as the screen needs; the saved place stays as it is. The bar's own edges are never read here: at login they can still be old ones.
+-- Without a parent the bar is measured in unscaled units, so the screen has to be too.
+local function Place(width)
+	local scale = UIParent:GetEffectiveScale();
+	local screenWidth, screenHeight = UIParent:GetWidth() * scale, UIParent:GetHeight() * scale;
+	local left = TofuBotCharConfig.left or screenWidth - FIRST_RIGHT - WidthFor(TofuBotShortBarSlots);
+	local bottom = TofuBotCharConfig.bottom or FIRST_BOTTOM;
+	bar:ClearAllPoints();
+	bar:SetPoint("BOTTOMLEFT", nil, "BOTTOMLEFT", math.max(0, math.min(left, screenWidth - width)), math.max(0, math.min(bottom, screenHeight - BAR_HEIGHT)));
+end
+
 local function LayOut()
 	local count = TofuBotCharConfig.expanded and #TofuBotSlots or TofuBotShortBarSlots;
 	local width = WidthFor(count);
-	local screen = UIParent:GetWidth() * UIParent:GetEffectiveScale();
-	local left, bottom = bar:GetLeft(), bar:GetBottom();
-	-- Until the client has placed the bar it has no edges to keep.
-	if left and bottom then
-		bar:ClearAllPoints();
-		bar:SetPoint("BOTTOMLEFT", nil, "BOTTOMLEFT", math.max(0, math.min(left, screen - width)), bottom);
-		-- The client saves the place only of a frame the player has placed.
-		bar:SetUserPlaced(true);
-	end
+	Place(width);
 	bar:SetWidth(width);
 	bar:SetHeight(BAR_HEIGHT);
 	for i, button in ipairs(slotButtons) do
@@ -273,10 +290,6 @@ arrow:SetScript("OnClick", function()
 	-- The arrow has moved away from the cursor.
 	HideTip();
 end);
-
--- The first place is counted from the short bar's right end; the client puts a bar the player has dragged back before the login event.
-bar:SetWidth(WidthFor(TofuBotShortBarSlots));
-bar:SetPoint("BOTTOMRIGHT", nil, "BOTTOMRIGHT", FIRST_X, FIRST_Y);
 
 -- ---------------- Showing and hiding
 
@@ -317,11 +330,21 @@ function TofuBot.StartBar()
 	end
 	Paint(close, TofuBotCloseCommand);
 	PaintKeys();
+	bar:SetUserPlaced(false);
 	LayOut();
 	interface:SetScript("OnShow", ShowIfWanted);
 	interface:SetScript("OnHide", function() bar:Hide(); end);
 	interface:RegisterEvent("UPDATE_BINDINGS");
-	interface:SetScript("OnEvent", PaintKeys);
+	-- Once more when the world is there, in case the client has moved the bar to a place in its layout cache.
+	interface:RegisterEvent("PLAYER_ENTERING_WORLD");
+	interface:SetScript("OnEvent", function(self, event)
+		if event == "PLAYER_ENTERING_WORLD" then
+			self:UnregisterEvent(event);
+			LayOut();
+		else
+			PaintKeys();
+		end
+	end);
 	ShowIfWanted();
 end
 
