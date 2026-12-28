@@ -1,5 +1,5 @@
 -- The Manage Inventory window (Tofu Worldview): one bot's worn gear, bags, and bank, and what a click does with them. It opens for the targeted bot and stays on that bot.
--- The server's mod-tofubots-adjustments (BotInventory.cpp) sends the state and does the work. Requests are ".tofubag open <bot>", ".tofubag close", and ".tofubag item <verb> <bot> <item GUID> [argument]" on the core's addon command channel; the answers are addon whispers with the prefix TofuBag, described at the top of that file. While the window is open the server sends a new state by itself whenever something changed.
+-- The server's mod-tofubots-adjustments (BotInventory.cpp) sends the state and does the work. Requests are ".tofubag open <bot>", ".tofubag close [give]", and ".tofubag item <verb> <bot> <item GUID> [argument]" on the core's addon command channel; the answers are addon whispers with the prefix TofuBag, described at the top of that file. While the window is open the server sends a new state by itself whenever something changed.
 -- TofuBotItemParts at the end gives other windows (crafting, later) the same item cells, panes, and links.
 
 local CMD_PREFIX = "AzerothCore";
@@ -23,6 +23,7 @@ local SOFT = {0.73, 0.71, 0.67};
 local EDGE = {0.25, 0.25, 0.23};
 
 local FLAG_MARKED, FLAG_CANNOT_WEAR, FLAG_GEAR, FLAG_OPENS, FLAG_USE, FLAG_LOCKED, FLAG_BINDS, FLAG_NO_SALE = 1, 2, 4, 8, 16, 32, 64, 128;
+local FLAG_TARGET, FLAG_TRADE, FLAG_DEPOSIT, FLAG_NO_TRADE, FLAG_NO_DEPOSIT = 256, 512, 1024, 2048, 4096;
 
 local RARE = 3;              -- item quality from which destroying asks for DELETE
 local EMPTY_BAG_SLOT = "Empty bag slot";
@@ -31,6 +32,7 @@ local LINK_CLICK = "Shift-left-click: link it in chat.";
 local MODES = {
 	{key = "normal", title = "Normal", hint = "Right-click equips, opens, or uses. Drag to a gear slot, or to any slot in the bags or bank.", tip = {
 		"Right-click an item in the bags: the bot equips it if it can wear it, opens it, or uses it.",
+		"An item that is used on another item, such as a fishing line or a sharpening stone: right-click it, then left-click its target. Right-click or Escape cancels.",
 		"Right-click worn gear: the bot takes it off.",
 		"Right-click an item in the bank: it goes to the bags.",
 		LEFT_CLICKS, LINK_CLICK}},
@@ -38,9 +40,25 @@ local MODES = {
 		"Right-click an item in the bags: mark it for sale, or take the mark off. Nothing is sold yet.",
 		"Marked items show a gold coin. The bot sells them with its junk at your next vendor visit or Sell and Restock, and never puts them in the guild bank.",
 		LEFT_CLICKS, LINK_CLICK}},
+	{key = "trade", title = "Mark to Trade", hint = "Right-click marks or unmarks a stack. You get every marked stack when you close this window.", tip = {
+		"Right-click an item in the bags: mark it to be handed to you, or take the mark off.",
+		"Marked items show a gift. When you close this window, or open it for another bot, the bot gives you all of them, from any distance. What does not fit in your bags stays with the bot and keeps its mark.",
+		"Soulbound items cannot be marked, unless you could still trade them.",
+		LEFT_CLICKS, LINK_CLICK}},
+	{key = "deposit", title = "Mark to Deposit", hint = "Right-click marks or unmarks a stack. It goes into the guild bank at your next visit or Deposit to Guild Bank.", tip = {
+		"Right-click an item in the bags: mark it for the guild bank, or take the mark off.",
+		"Marked items show a money bag. They go in the next time you open the guild bank or use Deposit to Guild Bank, also items the bot would keep, and also when its automatic deposit is off.",
+		LEFT_CLICKS, LINK_CLICK}},
 	{key = "destroy", title = "Destroy", hint = "Right-click destroys a stack. You are asked first.", tip = {
 		"Right-click an item in the bags or the bank: destroy the whole stack. You are asked first, and for rare or better items you type DELETE.",
 		LEFT_CLICKS, LINK_CLICK}},
+};
+
+-- What marking does in each of these modes: the item's flag, the flag that forbids it, the word for the server, the picture on the item, and its texts.
+local MARKS = {
+	sell = {flag = FLAG_MARKED, never = FLAG_NO_SALE, icon = "Interface\\MoneyFrame\\UI-GoldIcon", note = "Marked: sells at your next vendor visit or Sell and Restock", mark = "Right-click to mark it for sale", unmark = "Right-click to take the sale mark off", refuse = "Cannot be marked for sale, because it cannot be sold"},
+	trade = {flag = FLAG_TRADE, never = FLAG_NO_TRADE, icon = "Interface\\Icons\\INV_Misc_Gift_01", note = "Marked: you get it when you close this window", mark = "Right-click to mark it to trade", unmark = "Right-click to take the trade mark off", refuse = "Cannot be marked to trade, because it cannot be traded to you"},
+	deposit = {flag = FLAG_DEPOSIT, never = FLAG_NO_DEPOSIT, icon = "Interface\\Minimap\\Tracking\\Banker", note = "Marked: goes into the guild bank at your next visit or Deposit to Guild Bank", mark = "Right-click to mark it for the guild bank", unmark = "Right-click to take the deposit mark off", refuse = "Cannot be marked to deposit, because the guild bank does not take it"},
 };
 
 -- Equipment slots as the server counts them (from 0), with the client's slot names for the empty pictures.
@@ -57,7 +75,10 @@ local counter = 0;
 local askedAt, statusUntil, unknownAt;
 local fetches = 0;           -- how often in a row unknown items were asked for
 local carried;               -- {item, where}: what hangs on the cursor
-local carry;                 -- its icon
+local aiming;                -- {item, targets = {[guid] = true}}: an item that waits for the item to use it on
+local carry;                 -- the icon of either
+local leaving;               -- the client is leaving the world (logout, /reload, a loading screen)
+local WINDOW, HOLD = "TofuBotInventory", "TofuBotInventoryHold";
 
 local function Has(item, flag)
 	return bit.band(item.flags, flag) ~= 0;
@@ -98,19 +119,36 @@ end
 
 -- ---------------- Carrying an item
 
-local function DropCarried()
-	carried = nil;
-	if (carry) then
-		carry:Hide();
+local Refresh;
+
+-- Escape closes every shown frame UISpecialFrames names. While something hangs on the cursor its icon stands there in place of the window, so Escape only lets go of it.
+local function EscapeCloses(name)
+	for i, special in ipairs(UISpecialFrames) do
+		if (special == WINDOW or special == HOLD) then
+			UISpecialFrames[i] = name;
+			return;
+		end
 	end
 end
 
-local function PickUp(cell)
-	if (not cell.item) then
-		return;
+local function DropCarried()
+	local aimed = aiming;
+	carried, aiming = nil, nil;
+	EscapeCloses(WINDOW);
+	if (carry and carry:IsShown()) then
+		carry:Hide();
 	end
+	if (aimed and window:IsVisible()) then
+		PaintHint();
+		Refresh();
+	end
+end
+
+local function Hold(item)
 	if (not carry) then
-		carry = CreateFrame("Frame", nil, UIParent);
+		carry = CreateFrame("Frame", HOLD, UIParent);
+		carry:Hide();
+		carry:SetScript("OnHide", DropCarried);
 		carry:SetWidth(CELL);
 		carry:SetHeight(CELL);
 		carry:SetFrameStrata("TOOLTIP");
@@ -123,10 +161,28 @@ local function PickUp(cell)
 			self:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / scale, y / scale);
 		end);
 	end
-	carried = {item = cell.item, where = cell.where};
-	carry.icon:SetTexture(GetItemIcon(cell.item.entry));
+	carry.icon:SetTexture(GetItemIcon(item.entry));
 	carry:Show();
+	EscapeCloses(HOLD);
 	GameTooltip:Hide();
+end
+
+local function PickUp(cell)
+	if (not cell.item or aiming) then
+		return;
+	end
+	carried = {item = cell.item, where = cell.where};
+	Hold(cell.item);
+end
+
+-- An item that is used on another one: the server names the items it fits, and the next left click picks one.
+local function Aim(item)
+	aiming = {item = item, targets = {}};
+	Hold(item);
+	Status(scope .. " uses " .. (KnownLink(item) or "it") .. ": left-click its target. Right-click or Escape cancels.");
+	statusUntil = nil;
+	Order("targets", item);
+	Refresh();
 end
 
 StaticPopupDialogs["TOFUBOT_BAG_BIND"] = {
@@ -134,6 +190,16 @@ StaticPopupDialogs["TOFUBOT_BAG_BIND"] = {
 	button1 = YES,
 	button2 = NO,
 	OnAccept = function(self, data) Order("equip", data.item, data.slot); end,
+	timeout = 0,
+	whileDead = 1,
+	hideOnEscape = 1,
+};
+
+StaticPopupDialogs["TOFUBOT_BAG_APPLY"] = {
+	text = "%s\n\n%s",
+	button1 = YES,
+	button2 = NO,
+	OnAccept = function(self, data) Order("apply", data.item, data.target .. ".yes"); end,
 	timeout = 0,
 	whileDead = 1,
 	hideOnEscape = 1,
@@ -229,8 +295,9 @@ end
 
 local function RightClick(cell)
 	local item, where = cell.item, cell.where;
-	if (mode.key == "sell") then
-		Order("mark", item, Has(item, FLAG_MARKED) and "off" or "on");
+	local marks = MARKS[mode.key];
+	if (marks) then
+		Order("mark", item, Has(item, marks.flag) and "off" or mode.key);
 	elseif (mode.key == "destroy") then
 		if (where == "g") then
 			Status("Take it off first.");
@@ -241,32 +308,39 @@ local function RightClick(cell)
 		Order("takeoff", item);
 	elseif (where == "k") then
 		Order("move", item, "bags");
+	elseif (Has(item, FLAG_TARGET)) then
+		Aim(item);
 	elseif (Has(item, FLAG_OPENS) or Has(item, FLAG_USE) or Has(item, FLAG_LOCKED)) then
 		Order("use", item);
 	elseif (Has(item, FLAG_GEAR)) then
 		EquipIt(item);
 	else
-		Status("Nothing to do with that. Drag it to the bank, or pick Mark to Sell or Destroy.");
+		Status("Nothing to do with that. Drag it to the bank, or pick another mode.");
 	end
 end
 
 local function RightClickText(cell)
 	local item, where = cell.item, cell.where;
-	if (mode.key == "sell") then
+	local marks = MARKS[mode.key];
+	if (aiming) then
+		return aiming.targets[item.guid] and "Left-click to use it on this" or nil;
+	elseif (marks) then
 		if (where ~= "b") then
 			return nil;
-		elseif (Has(item, FLAG_NO_SALE)) then
-			return "Cannot be marked for sale, because it cannot be sold";
+		elseif (Has(item, marks.flag)) then
+			return marks.unmark;
 		end
-		return Has(item, FLAG_MARKED) and "Right-click to take the sale mark off" or "Right-click to mark it for sale";
+		return Has(item, marks.never) and marks.refuse or marks.mark;
 	elseif (mode.key == "destroy") then
 		return where ~= "g" and "Right-click to destroy it" or nil;
 	elseif (where == "g") then
 		return "Right-click to take it off";
 	elseif (where == "k") then
 		return "Right-click to move it to the bags";
+	elseif (Has(item, FLAG_TARGET)) then
+		return "Right-click to use it on another item";
 	elseif (Has(item, FLAG_LOCKED)) then
-		return "Locked.";
+		return "Locked. A key that fits is used on it: right-click the key first.";
 	elseif (Has(item, FLAG_OPENS)) then
 		return "Right-click to open it";
 	elseif (Has(item, FLAG_USE)) then
@@ -294,8 +368,10 @@ local function EnterCell(cell)
 		return;
 	end
 	GameTooltip:SetHyperlink(LinkString(cell.item));
-	if (Has(cell.item, FLAG_MARKED)) then
-		GameTooltip:AddLine("Marked: sells at your next vendor visit or Sell and Restock", 1, 0.82, 0);
+	for _, marks in pairs(MARKS) do
+		if (Has(cell.item, marks.flag)) then
+			GameTooltip:AddLine(marks.note, 1, 0.82, 0);
+		end
 	end
 	local text = RightClickText(cell);
 	if (text) then
@@ -325,7 +401,11 @@ local function EnterBag(head)
 end
 
 local function ClickBag(head, button)
-	if (carried and button == "LeftButton") then
+	if (aiming) then
+		if (button == "RightButton") then
+			DropCarried();
+		end
+	elseif (carried and button == "LeftButton") then
 		DropOn(head);
 	elseif (carried) then
 		DropCarried();
@@ -337,7 +417,17 @@ local function ClickBag(head, button)
 end
 
 local function ClickCell(cell, button)
-	if (button == "RightButton") then
+	if (aiming) then
+		local item, target = aiming.item, cell.item;
+		if (button == "RightButton") then
+			DropCarried();
+		elseif (target and not aiming.targets[target.guid]) then
+			Status("That does not work on this item. Right-click or Escape cancels.");
+		elseif (target) then
+			DropCarried();
+			Order("apply", item, target.guid);
+		end
+	elseif (button == "RightButton") then
 		if (carried) then
 			DropCarried();
 		elseif (cell.item) then
@@ -369,7 +459,6 @@ local function NewCell(parent, handlers)
 	cell.count = cell:CreateFontString(nil, "OVERLAY", "NumberFontNormal");
 	cell.count:SetPoint("BOTTOMRIGHT", cell, "BOTTOMRIGHT", -2, 2);
 	cell.coin = cell:CreateTexture(nil, "OVERLAY");
-	cell.coin:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon");
 	cell.coin:SetWidth(13);
 	cell.coin:SetHeight(13);
 	cell.coin:SetPoint("TOPLEFT", cell, "TOPLEFT", 2, -2);
@@ -392,6 +481,13 @@ end
 -- Shows an item (or nothing) in a cell. Returns false while the client does not know the item yet.
 local function PaintCell(cell, item)
 	cell.item = item;
+	-- While an item waits for its target, only what it can be used on stays bright.
+	local target = aiming and item and aiming.targets[item.guid];
+	local dim = aiming and (cell.where == "g" or cell.where == "b" or cell.where == "k") and not target;
+	if (dim or cell.dim) then
+		cell:SetAlpha(dim and 0.35 or 1);
+		cell.dim = dim;
+	end
 	if (not item) then
 		if (cell.emptyTexture) then
 			cell.icon:SetTexture(cell.emptyTexture);
@@ -411,13 +507,17 @@ local function PaintCell(cell, item)
 		cell.icon:SetVertexColor(1, 1, 1);
 	end
 	cell.count:SetText(item.count > 1 and item.count or "");
-	if (Has(item, FLAG_MARKED)) then
-		cell.coin:Show();
-	else
-		cell.coin:Hide();
+	cell.coin:Hide();
+	for _, marks in pairs(MARKS) do
+		if (Has(item, marks.flag)) then
+			cell.coin:SetTexture(marks.icon);
+			cell.coin:Show();
+		end
 	end
 	local link, quality = KnownLink(item);
-	if (quality) then
+	if (target) then
+		cell:SetBackdropBorderColor(0.1, 1, 0.1, 1);
+	elseif (quality) then
 		local r, g, b = GetItemQualityColor(quality);
 		cell:SetBackdropBorderColor(r, g, b, 1);
 	else
@@ -617,7 +717,7 @@ local function FetchUnknown()
 	end
 end
 
-local function Refresh()
+Refresh = function()
 	local shown = state or {level = 0, copper = 0, size = {b = 0, k = 0}, bags = {b = {}, k = {}}, g = {}, b = {}, k = {}};
 	local known = true;
 	for _, cell in ipairs(window.gear) do
@@ -642,16 +742,16 @@ local function Refresh()
 	end
 	fetches = known and 0 or fetches + 1;
 	unknownAt = not known and fetches < MAX_FETCHES and GetTime() + 1 or nil;
-end
+end;
 
 -- ---------------- Building the window
 
 local function BuildMode(index, data)
 	local button = CreateFrame("Button", nil, window);
 	button.data = data;
-	button:SetWidth(100);
+	button:SetWidth(118);
 	button:SetHeight(26);
-	button:SetPoint("TOPLEFT", window, "TOPLEFT", 18 + (index - 1) * 106, -62);
+	button:SetPoint("TOPLEFT", window, "TOPLEFT", 18 + (index - 1) * 124, -62);
 	TofuBotWindowParts.Flat(button, 0.11, 0.11, 0.15, {0.33, 0.32, 0.29});
 	button.text = TofuBotWindowParts.Text(button, 13, WHITE, "CENTER");
 	button.text:SetPoint("CENTER", button, "CENTER", 0, 0);
@@ -686,7 +786,7 @@ end
 local function Build()
 	local bankX = BAGS_X + BAG_COLUMNS * PITCH + 2 + 34;
 	local width = bankX + BANK_COLUMNS * PITCH + 2 + 34;
-	window = TofuBotWindowParts.Window("TofuBotInventory", "Manage Inventory", width, TOP + ROWS * PITCH + 44, "");
+	window = TofuBotWindowParts.Window(WINDOW, "Manage Inventory", width, TOP + ROWS * PITCH + 44, "");
 	window.who = TofuBotWindowParts.Text(window, 12, WHITE);
 	window.who:SetPoint("TOPLEFT", window, "TOPLEFT", 18, -40);
 	window.modes = {};
@@ -707,7 +807,9 @@ local function Build()
 			end
 		end,
 		box = function(pane, button)
-			if (carried and button == "LeftButton") then
+			if (aiming and button == "LeftButton") then
+				return;
+			elseif (carried and button == "LeftButton") then
 				DropOn(pane);
 			else
 				DropCarried();
@@ -738,7 +840,11 @@ local function Build()
 	window.bank = NewPane("TofuBotInventoryBank", window, "k", BANK_COLUMNS, ROWS, handlers);
 	window.bank:SetPoint("TOPLEFT", window, "TOPLEFT", bankX, -TOP);
 
-	window:SetScript("OnMouseUp", DropCarried);
+	window:SetScript("OnMouseUp", function(self, button)
+		if (not aiming or button == "RightButton") then
+			DropCarried();
+		end
+	end);
 	window:SetScript("OnShow", function()
 		state, incoming = nil, nil;
 		askedAt = GetTime();
@@ -747,12 +853,14 @@ local function Build()
 		PaintHint();
 		Refresh();
 	end);
-	window:SetScript("OnHide", function()
+	window:SetScript("OnHide", function(self)
 		DropCarried();
+		StaticPopup_Hide("TOFUBOT_BAG_APPLY");
 		StaticPopup_Hide("TOFUBOT_BAG_BIND");
 		StaticPopup_Hide("TOFUBOT_BAG_DESTROY");
 		StaticPopup_Hide("TOFUBOT_BAG_DESTROY_GOOD");
-		Send("close");
+		-- Closed by the player, not hidden with the whole interface (Alt+Z) or by a loading screen: he gets what is marked to trade.
+		Send((self:IsShown() or leaving) and "close" or "close give");
 	end);
 	window:SetScript("OnUpdate", function()
 		local now = GetTime();
@@ -802,6 +910,17 @@ local function ReadBag(text)
 	table.insert(incoming.bags[where], bag);
 end
 
+local function FindItem(guid)
+	for _, where in ipairs({"g", "b"}) do
+		for _, item in pairs(state and state[where] or {}) do
+			if (item.guid == tonumber(guid)) then
+				return item;
+			end
+		end
+	end
+	return nil;
+end
+
 local function OnServerMessage(message)
 	local kind, body = string.sub(message, 1, 1), string.sub(message, 2);
 	if (kind == "B") then
@@ -818,9 +937,47 @@ local function OnServerMessage(message)
 		end
 	elseif (kind == "E" and incoming) then
 		state, incoming, askedAt, fetches = incoming, nil, nil, 0;
+		if (aiming) then
+			local there = false;
+			for _, item in pairs(state.b) do
+				there = there or item.guid == aiming.item.guid;
+			end
+			if (not there) then
+				DropCarried();
+			end
+		end
 		Refresh();
 	elseif (kind == "S") then
 		Status(body);
+	elseif (kind == "T") then
+		local source, rest = string.match(body, "^(%d+)~(.*)$");
+		if (not aiming or tonumber(source) ~= aiming.item.guid) then
+			return;
+		elseif (rest == "") then
+			DropCarried();
+			return;
+		end
+		for guid in string.gmatch(rest, "%d+") do
+			aiming.targets[tonumber(guid)] = true;
+		end
+		Refresh();
+	elseif (kind == "A") then
+		local source, guid, what = string.match(body, "^(%d+)%^(%d+)%^(%a+)$");
+		local item, target = FindItem(source), FindItem(guid);
+		if (not item or not target) then
+			return;
+		end
+		local warning = "";
+		if (string.find(what, "r")) then
+			warning = "It replaces the enchantment that is on it now. ";
+		end
+		if (string.find(what, "b")) then
+			warning = warning .. "It binds the item to " .. scope .. ". ";
+		end
+		local dialog = StaticPopup_Show("TOFUBOT_BAG_APPLY", "Use " .. (KnownLink(item) or "this item") .. " on " .. (KnownLink(target) or "that item") .. "?", warning .. "Do it?");
+		if (dialog) then
+			dialog.data = {item = item, target = target.guid};
+		end
 	elseif (kind == "X") then
 		state, incoming, askedAt = nil, nil, nil;
 		DropCarried();
@@ -831,8 +988,13 @@ end
 
 local watcher = CreateFrame("Frame", "TofuBotInventoryWatcher", UIParent);
 watcher:RegisterEvent("CHAT_MSG_ADDON");
+watcher:RegisterEvent("PLAYER_LEAVING_WORLD");
+watcher:RegisterEvent("PLAYER_LOGOUT");
+watcher:RegisterEvent("PLAYER_ENTERING_WORLD");
 watcher:SetScript("OnEvent", function(self, event, prefix, message, channel, sender)
-	if (prefix == BAG_PREFIX and message and sender == UnitName("player") and window and window:IsShown()) then
+	if (event ~= "CHAT_MSG_ADDON") then
+		leaving = event ~= "PLAYER_ENTERING_WORLD";
+	elseif (prefix == BAG_PREFIX and message and sender == UnitName("player") and window and window:IsShown()) then
 		OnServerMessage(message);
 	end
 end);
