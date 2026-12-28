@@ -1,5 +1,5 @@
 -- The two invite windows (Tofu Worldview): Invite Altbots and Invite ClassBots.
--- The server's mod-tofubots-adjustments (BotInvite.cpp) sends what they show. Requests are ".tofuinvite ..." commands on the core's addon command channel; the answers are addon whispers with the prefix TofuInvite. Entries of one message are joined with "~", fields with "^". The Families window is in Family.lua.
+-- The server's mod-tofubots-adjustments (BotInvite.cpp) sends what they show. Requests are ".tofuinvite ..." commands on the core's addon command channel; the answers are addon whispers with the prefix TofuInvite. Entries of one message are joined with "~", fields with "^". The Account Sharing window is in Family.lua.
 --   LB, LR<name^race^gender^class^level^item level^main role^off role^from^zone^challenge>, LE: the list. SB, SM<name> (his own bots), SU<name> (in use by someone else), SP<name> (joining), SC<a|h^class^role^count> (class bots in the group), SX<challenge^reason> (whom his challenges or his group keep out now), SE: the state.
 --   challenge: f never took one, r runs one, d finished one, q has not answered whether it takes any, w was never played.
 -- Who is in the group comes from the client's own roster.
@@ -477,8 +477,8 @@ local function NewButton(parent, text, width, tip)
 	return button;
 end
 
--- The same look for other windows (AutoBehaviors.lua).
-TofuBotWindowParts = {Text = NewText, Flat = Flat, Window = BuildWindow, Button = NewButton, Split = Split, Command = SendCommand};
+-- The same look for other windows. Table, Sort, Headers, and Rows take a window, or any named frame, with the fields BuildTable reads.
+TofuBotWindowParts = {Text = NewText, Flat = Flat, Window = BuildWindow, Button = NewButton, Lit = PaintFilter, Table = BuildTable, Sort = SortRows, Headers = PaintHeaders, Rows = PaintRows, Split = Split, Command = SendCommand};
 
 local function SetIcon(texture, path)
 	texture:SetTexture(path);
@@ -504,6 +504,8 @@ local function SetRaceIcon(texture, race, gender)
 	SetIcon(texture, "Interface\\Icons\\Achievement_Character_" .. RACES[race].icon .. (gender == 1 and "_Female" or "_Male"));
 end
 
+TofuBotWindowParts.Classes, TofuBotWindowParts.ClassColor, TofuBotWindowParts.ClassIcon = CLASSES, ClassColor, SetClassIcon;
+
 local function ClassChoices()
 	local choices = {};
 	for _, id in ipairs(CLASS_ORDER) do
@@ -521,7 +523,7 @@ local SIDE_CHOICES = {{"a", "Alliance"}, {"h", "Horde"}};
 local ROLE_CHOICES = {{"t", "Tank"}, {"h", "Healer"}, {"m", "mDPS"}, {"r", "rDPS"}};
 local ALT_ROLE_CHOICES = {{"t", "Tank"}, {"h", "Healer"}, {"m", "mDPS"}, {"r", "rDPS"}, {"o", "Other"}, {"n", "None"}};
 
--- The row under the table: a name to bring along, and the Families window.
+-- The row under the table: a name to bring along, and the Account Sharing window.
 local function BuildAddRow(window)
 	local label = NewText(window, 12, GOLD);
 	label:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 18, 43);
@@ -541,13 +543,13 @@ local function BuildAddRow(window)
 		end
 		box:ClearFocus();
 	end
-	local add = NewButton(window, "Add", 60, "Brings a character along that is yours, your families', or shared with you. Anyone else's player is asked to share first.");
+	local add = NewButton(window, "Add", 60, "Brings a character along that is yours, your families', or shared with you. For anyone else's, you can ask its player for account sharing.");
 	add:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 268, 38);
 	add:SetScript("OnClick", Add);
 	box:SetScript("OnEnterPressed", Add);
 	box:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
 
-	local families = NewButton(window, "Families and Shares", 150, "Opens the window with your families and one-way shares.");
+	local families = NewButton(window, "Check Account Sharing", 160, "Opens the window with the accounts you share characters with, and your account families.");
 	families:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 336, 38);
 	families:SetScript("OnClick", function() CommandShowFamilies(); end);
 end
