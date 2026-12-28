@@ -597,7 +597,7 @@ Refresh = function()
 		else
 			rows = AccountRows(window.accounts, family, SearchText());
 			window.accounts.nothing = "Nothing matches.";
-			footer = not family and "Left-click an account to ask for account sharing; right-click to end it or take your request back." or MayManage(family) and "Left-click an account to invite it; right-click to remove it or take the invitation back." or "Only the founder can invite or remove accounts.";
+			footer = not family and "Left-click to ask for account sharing; right-click to end it or take your request back." or MayManage(family) and "Left-click to invite an account; right-click to remove it or take the invitation back." or "Only the founder can invite or remove accounts.";
 		end
 		PaintPage(window.accounts, rows);
 		window.accounts:PaintFolds();
@@ -609,7 +609,7 @@ Refresh = function()
 		window.requests:PaintButtons();
 		footer = "Requests stay open for 7 days.";
 	end
-	window.footer:SetText(footer .. "\nOnly share with people you trust: they can use, sell, or destroy what your characters carry.");
+	window.footer:SetText(footer .. "\nShare only with people you trust: they can use, sell, or destroy your characters' items.");
 end;
 
 local function NewBox(name, width, letters)
