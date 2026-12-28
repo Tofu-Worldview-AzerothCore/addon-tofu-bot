@@ -549,7 +549,7 @@ local function BuildAddRow(window)
 	box:SetScript("OnEnterPressed", Add);
 	box:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
 
-	local families = NewButton(window, "Check Account Sharing", 160, "Opens the window with the accounts you share characters with, and your account families.");
+	local families = NewButton(window, "Check Account Sharing", 160, "Choose who can use your characters as bots, and whose you can use.");
 	families:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 336, 38);
 	families:SetScript("OnClick", function() CommandShowFamilies(); end);
 end

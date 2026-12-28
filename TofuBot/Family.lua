@@ -14,6 +14,8 @@ local WHITE = {0.95, 0.94, 0.90};
 local SOFT = {0.73, 0.71, 0.67};
 local GREEN = {0.37, 0.88, 0.37};
 local YELLOW = {1, 1, 0.4};
+local RISK = {1, 0.62, 0.30};
+local CLICK = {0.79, 0.66, 0.29};
 local SHARED_TINT = {0.16, 0.45, 0.18, 0.55};
 local ASKED_TINT = {0.50, 0.46, 0.10, 0.50};
 local SHARE_RULE = "you can each play |cffffffffall|r characters of the other's account as bots, and use, sell, or destroy what they carry. Either of you can end it at any time.";
@@ -326,14 +328,103 @@ end
 
 -- ---------------- The window
 
-local function ShowTip(owner, title, lines)
-	GameTooltip:SetOwner(owner, "ANCHOR_CURSOR");
+-- A gold title and lines { {text, color}, ... }: what it is in white, facts in gray (SOFT), a risk in orange (RISK), and what a click does in dark gold (CLICK).
+local function ShowTip(owner, anchor, title, lines)
+	GameTooltip:SetOwner(owner, anchor);
 	GameTooltip:ClearLines();
 	GameTooltip:AddLine(title, GOLD[1], GOLD[2], GOLD[3]);
 	for _, line in ipairs(lines) do
-		GameTooltip:AddLine(line, 1, 1, 1, 1);
+		local color = line[2] or WHITE;
+		GameTooltip:AddLine(line[1], color[1], color[2], color[3], 1);
 	end
 	GameTooltip:Show();
+end
+
+-- tip() returns the title and the lines, read each time the mouse comes over the button.
+local function SetTip(button, tip)
+	button:SetScript("OnEnter", function(self) ShowTip(self, "ANCHOR_TOP", tip(self)); end);
+end
+
+local TAB_TIPS = {
+	share = {"Account sharing", {
+		{"You and one other player can bring each other's characters along as bots."},
+		{"It covers every character on both accounts. You ask, and it starts when they accept."},
+		{"They can use, sell, or destroy what your characters carry.", RISK},
+		{"Nobody gets your password. Either of you can stop at any time.", SOFT},
+	}},
+	families = {"Account families", {
+		{"Account sharing for a group. Everyone in a family can bring everyone's characters along as bots."},
+		{"The founder invites accounts. You can leave at any time."},
+		{"Everyone in it can use, sell, or destroy what your characters carry.", RISK},
+	}},
+	requests = {"Requests", {
+		{"Players waiting for your answer, and requests you sent."},
+		{"Nothing is shared until someone accepts. A request ends after 7 days.", SOFT},
+	}},
+};
+
+-- The filter buttons, for account sharing and for an open family.
+local FILTER_TIPS = {
+	on = {"Click to show or hide accounts you share with.", "Click to show or hide accounts in this family."},
+	asked = {"Click to show or hide accounts you asked, and accounts that ask you.", "Click to show or hide accounts invited to this family."},
+	off = {"Click to show or hide accounts you do not share with.", "Click to show or hide accounts that are not in this family."},
+};
+
+-- What an account is to him and what his clicks do there, only those that work (ClickShare, ClickMember).
+local function AccountTip(e, family)
+	local lines = {};
+	local function Add(text, color)
+		lines[#lines + 1] = {text, color};
+	end
+	local characters = Count(#e.account.characters, "character") .. ".";
+	if (e.other) then
+		Add("Shares with " .. FullLabel(e.other) .. ". They can use each other's characters as bots.");
+		Add("Shared since " .. e.since .. ". " .. characters, SOFT);
+		Add("Right-click: end it for both.", CLICK);
+	elseif (family) then
+		local manage = MayManage(family);
+		local face = family.members[e.account.id];
+		local facts = (face and face ~= "" and "Joined with " .. face .. ". " or "") .. characters;
+		if (e.state == "own") then
+			Add("This is your account.");
+			Add(facts, SOFT);
+		elseif (e.state == "on") then
+			Add("Everyone in this family can use its characters as bots.");
+			Add(facts, SOFT);
+			if (manage) then
+				Add("Right-click: remove it from the family.", CLICK);
+			end
+		elseif (e.state == "asked") then
+			Add("Invited. They have not answered yet.");
+			Add(facts, SOFT);
+			if (manage) then
+				Add("Right-click: take the invitation back.", CLICK);
+			end
+		else
+			Add("Not in this family.");
+			Add(facts, SOFT);
+			if (manage) then
+				Add(data.gm and "Left-click: put it in this family. Its player is not asked." or "Left-click: invite it. It joins when they accept.", CLICK);
+			end
+		end
+	elseif (e.state == "on") then
+		Add("You can use each other's characters as bots.");
+		Add("Shared since " .. data.shares[e.account.id] .. ". " .. characters, SOFT);
+		Add("Right-click: stop sharing.", CLICK);
+	elseif (e.state == "asks") then
+		Add("This player wants to share characters with you.");
+		Add(characters, SOFT);
+		Add("Left-click: read the request, then accept it or not.", CLICK);
+	elseif (e.state == "asked") then
+		Add("You asked to share. They have not answered yet.");
+		Add(characters, SOFT);
+		Add("Right-click: take your request back.", CLICK);
+	else
+		Add("You do not share with this account.");
+		Add(characters, SOFT);
+		Add("Left-click: ask to share. Nothing is shared until they accept.", CLICK);
+	end
+	return lines;
 end
 
 -- A list that fills the window under its top rows. The fields are those BuildTable reads (Invite.lua).
@@ -387,19 +478,9 @@ local function BuildAccountsPage()
 	end;
 	page.tip = function(row)
 		local e = row.entry;
-		if (not e) then
-			return;
+		if (e) then
+			ShowTip(row, "ANCHOR_CURSOR", FullLabel(e.account), AccountTip(e, OpenFamily()));
 		end
-		local family, lines = OpenFamily(), {};
-		if (e.other) then
-			lines[1] = "Shares with " .. FullLabel(e.other) .. " since " .. e.since .. ".";
-		elseif (family and family.members[e.account.id] and family.members[e.account.id] ~= "") then
-			lines[1] = "Joined with " .. family.members[e.account.id] .. ".";
-		elseif (not family and data.shares[e.account.id]) then
-			lines[1] = "Shared since " .. data.shares[e.account.id] .. ".";
-		end
-		lines[#lines + 1] = Count(#e.account.characters, "character") .. ". A click counts for the whole account.";
-		ShowTip(row, FullLabel(e.account), lines);
 	end;
 	for _, row in ipairs(page.rows) do
 		local fold = CreateFrame("Button", nil, row);
@@ -455,7 +536,7 @@ local function BuildFamiliesPage()
 	end;
 	page.tip = function(row)
 		if (row.entry) then
-			ShowTip(row, row.entry.name, {"Click to open it."});
+			ShowTip(row, "ANCHOR_CURSOR", row.entry.name, {{"Click: see who is in this family.", CLICK}});
 		end
 	end;
 	return page;
@@ -465,13 +546,13 @@ end
 local function RequestText(e)
 	if (e.sent) then
 		local family = data.families[e.family];
-		return "You asked " .. FullLabel(AccountOf(e.sent)), family and "into " .. family.name or "Account sharing", {{"Cancel", "Take the request back.", function() Command("family cancel #" .. e.sent); end}};
+		return "You asked " .. FullLabel(AccountOf(e.sent)), family and "into " .. family.name or "Account sharing", {{"Cancel", "Takes your request back.", function() Command("family cancel #" .. e.sent); end}};
 	end
 	local ask = e.ask;
 	return ask.asker .. " (" .. ask.label .. ")", ask.family == "" and "Account sharing" or "Into " .. ask.family, {
-		{"Accept", "Read it once more, then say yes.", function() AcceptAsk(ask); end},
-		{"Decline", "Say no. They can ask again after a day.", function() Answer("decline", ask); end},
-		{"Block", "No more requests from this player. They are not told.", function() Answer("block", ask); end},
+		{"Accept", "Shows what you agree to, then asks Yes or No.", function() AcceptAsk(ask); end},
+		{"Decline", "Refuses. They can ask again after 24 hours.", function() Answer("decline", ask); end},
+		{"Block", "Refuses, and stops all later requests from this player. They are not told.", function() Answer("block", ask); end},
 	};
 end
 
@@ -489,11 +570,7 @@ local function BuildRequestsPage()
 			button:SetFrameLevel(row:GetFrameLevel() + 1);
 			button:SetPoint("LEFT", row, "LEFT", 402 + (i - 1) * 65, 0);
 			button:SetScript("OnClick", function(self) self.click(); end);
-			button:SetScript("OnEnter", function(self)
-				GameTooltip:SetOwner(self, "ANCHOR_TOP");
-				GameTooltip:SetText(self.tip, 1, 1, 1, 1, true);
-				GameTooltip:Show();
-			end);
+			SetTip(button, function(self) return self.text:GetText(), {{self.tip}}; end);
 			row.buttons[i] = button;
 		end
 	end
@@ -626,8 +703,9 @@ local function BuildFamilyWindow()
 	window = Parts.Window("TofuBotFamilies", "Account Sharing", WIDTH, HEIGHT, "");
 	window.tabs = {};
 	local x = 16;
-	for _, entry in ipairs({{"share", "Account sharing", "Two accounts that use each other's characters."}, {"families", "Account families", "Groups of accounts in which everyone can use everyone's characters."}, {"requests", "Requests", "Who asks you, and whom you asked."}}) do
-		local button = Parts.Button(window, entry[2], 130, entry[3]);
+	for _, entry in ipairs({{"share", "Account sharing"}, {"families", "Account families"}, {"requests", "Requests"}}) do
+		local button = Parts.Button(window, entry[2], 130, "");
+		SetTip(button, function() return unpack(TAB_TIPS[entry[1]]); end);
 		button:SetPoint("TOPLEFT", window, "TOPLEFT", x, -44);
 		button:SetScript("OnClick", function()
 			tab, opened = entry[1], nil;
@@ -640,14 +718,16 @@ local function BuildFamilyWindow()
 	end
 
 	window.heading = Parts.Text(window, 12, SOFT);
-	window.back = Parts.Button(window, "Back", 60, "Back to your families.");
+	window.back = Parts.Button(window, "Back", 60, "");
+	SetTip(window.back, function() return "Back", {{"Back to the list of families."}}; end);
 	window.back:SetPoint("TOPLEFT", window, "TOPLEFT", 16, -75);
 	window.back:SetScript("OnClick", function()
 		opened = nil;
 		window.search:SetText("");
 		Refresh();
 	end);
-	window.disband = Parts.Button(window, "Disband", 70, "End the family for everyone. Only the founder can.");
+	window.disband = Parts.Button(window, "Disband", 70, "");
+	SetTip(window.disband, function() return "Disband", {{"Ends this family for everyone. Any borrowed bots log out."}}; end);
 	window.disband:SetPoint("TOPRIGHT", window, "TOPRIGHT", -16, -75);
 	window.disband:SetScript("OnClick", function()
 		local family = OpenFamily();
@@ -655,7 +735,8 @@ local function BuildFamilyWindow()
 			Sure("Disband the family " .. Gold(family.name) .. " for everyone?", "family disband " .. family.name);
 		end
 	end);
-	window.leave = Parts.Button(window, "Leave", 60, "Leave the family. When its founder leaves, the account that joined first takes over.");
+	window.leave = Parts.Button(window, "Leave", 60, "");
+	SetTip(window.leave, function() return "Leave", {{"You and this family can no longer use each other's characters. Any borrowed bots log out."}, {"If you are the founder, the account that joined first takes over.", SOFT}}; end);
 	window.leave:SetPoint("TOPRIGHT", window, "TOPRIGHT", -91, -75);
 	window.leave:SetScript("OnClick", function()
 		local family = OpenFamily();
@@ -671,7 +752,8 @@ local function BuildFamilyWindow()
 	window.states = {};
 	x = 240;
 	for _, entry in ipairs({{"on", 90}, {"asked", 90}, {"off", 90}}) do
-		local button = Parts.Button(window, "", entry[2], "Shows or hides these accounts.");
+		local button = Parts.Button(window, "", entry[2], "");
+		SetTip(button, function(self) return self.text:GetText(), {{FILTER_TIPS[entry[1]][OpenFamily() and 2 or 1]}}; end);
 		button:SetPoint("TOPLEFT", window, "TOPLEFT", x, -103);
 		button:SetScript("OnClick", function()
 			lit[entry[1]] = not lit[entry[1]];
@@ -691,7 +773,8 @@ local function BuildFamilyWindow()
 		end
 		window.newName:ClearFocus();
 	end
-	window.newButton = Parts.Button(window, "New Family", 90, "Founds a family with the name you typed. Then open it and invite accounts.");
+	window.newButton = Parts.Button(window, "New Family", 90, "");
+	SetTip(window.newButton, function() return "New Family", {{"Type a name first. You become the founder, and you can then invite accounts."}}; end);
 	window.newButton:SetPoint("TOPLEFT", window, "TOPLEFT", 544, -75);
 	window.newButton:SetScript("OnClick", Create);
 	window.newName:SetScript("OnEnterPressed", Create);
