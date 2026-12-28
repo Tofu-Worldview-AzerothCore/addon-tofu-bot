@@ -371,7 +371,7 @@ local function NeedFamily()
 end
 
 local function BuildFamilyWindow()
-	window = Parts.Window("TofuBotFamilies", "Families and Shares", WIDTH, HEIGHT, "In a family everyone can use everyone's characters; a one-way share gives one side access. Only share with people you trust.");
+	window = Parts.Window("TofuBotFamilies", "Families and Shares", WIDTH, HEIGHT, "In a family everyone can use everyone's characters; a one-way share gives one side access.\nOnly share with people you trust.");
 	local left, right, half = 16, 388, 356;
 
 	window.requests = BuildList("Requests", "Requests", left, -44, WIDTH - 32, 3, "Nobody is waiting for an answer.", PaintRequest);
