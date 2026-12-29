@@ -111,6 +111,48 @@ local function Sure(text, command)
 	StaticPopup_Show("TOFUBOT_FAMILY_SURE", text, nil, command);
 end
 
+local function RenameBox(dialog)
+	return dialog.editBox or _G[dialog:GetName() .. "EditBox"];
+end
+
+-- The family is found by its ID at the yes, since its name can have changed while the popup was open.
+local function AcceptRename(dialog, id)
+	local family = data and data.families[id];
+	local name = string.gsub(string.gsub(RenameBox(dialog):GetText(), "^%s+", ""), "%s+$", "");
+	if (family and name ~= "" and name ~= family.name) then
+		Command("family rename " .. family.name .. " / " .. name);
+	end
+end
+
+StaticPopupDialogs["TOFUBOT_FAMILY_RENAME"] = {
+	text = "%s",
+	button1 = ACCEPT,
+	button2 = CANCEL,
+	hasEditBox = 1,
+	maxLetters = 32,
+	OnAccept = function(self, id) AcceptRename(self, id); end,
+	EditBoxOnEnterPressed = function(self, id)
+		local dialog = self:GetParent();
+		AcceptRename(dialog, id or dialog.data);
+		dialog:Hide();
+	end,
+	EditBoxOnEscapePressed = function(self) self:GetParent():Hide(); end,
+	timeout = 0,
+	whileDead = 1,
+	hideOnEscape = 1,
+};
+
+local function AskRename(family)
+	StaticPopup_Hide("TOFUBOT_FAMILY_RENAME");
+	local dialog = StaticPopup_Show("TOFUBOT_FAMILY_RENAME", "New name for the family " .. Gold(family.name) .. "?\n\nUp to 32 letters, digits, and spaces.", nil, family.id);
+	if (dialog) then
+		local box = RenameBox(dialog);
+		box:SetText(family.name);
+		box:HighlightText();
+		box:SetFocus();
+	end
+end
+
 askTimer:SetScript("OnUpdate", function(self)
 	self:Hide();
 	if (asks[1] and not StaticPopup_Visible("TOFUBOT_FAMILY")) then
@@ -642,6 +684,7 @@ Refresh = function()
 	ShowIf(window.back, family);
 	ShowIf(window.leave, family and family.members[data.own]);
 	ShowIf(window.disband, family and MayManage(family));
+	ShowIf(window.rename, family and MayManage(family));
 	ShowIf(window.heading, accounts);
 	window.search:ClearAllPoints();
 	window.search:SetPoint("TOPLEFT", window, "TOPLEFT", 76, accounts and -104 or -76);
@@ -735,6 +778,15 @@ local function BuildFamilyWindow()
 			Sure("Disband the family " .. Gold(family.name) .. " for everyone?", "family disband " .. family.name);
 		end
 	end);
+	window.rename = Parts.Button(window, "Rename", 65, "");
+	SetTip(window.rename, function() return "Rename", {{"Gives this family a new name. Nothing else changes."}}; end);
+	window.rename:SetPoint("TOPRIGHT", window, "TOPRIGHT", -156, -75);
+	window.rename:SetScript("OnClick", function()
+		local family = OpenFamily();
+		if (family) then
+			AskRename(family);
+		end
+	end);
 	window.leave = Parts.Button(window, "Leave", 60, "");
 	SetTip(window.leave, function() return "Leave", {{"You and this family can no longer use each other's characters. Any borrowed bots log out."}, {"If you are the founder, the account that joined first takes over.", SOFT}}; end);
 	window.leave:SetPoint("TOPRIGHT", window, "TOPRIGHT", -91, -75);
@@ -774,7 +826,7 @@ local function BuildFamilyWindow()
 		window.newName:ClearFocus();
 	end
 	window.newButton = Parts.Button(window, "New Family", 90, "");
-	SetTip(window.newButton, function() return "New Family", {{"Type a name first. You become the founder, and you can then invite accounts."}}; end);
+	SetTip(window.newButton, function() return "New Family", {{"Type a name first. You become the founder, and you can then invite accounts."}, {"You can rename it later.", SOFT}}; end);
 	window.newButton:SetPoint("TOPLEFT", window, "TOPLEFT", 544, -75);
 	window.newButton:SetScript("OnClick", Create);
 	window.newName:SetScript("OnEnterPressed", Create);
