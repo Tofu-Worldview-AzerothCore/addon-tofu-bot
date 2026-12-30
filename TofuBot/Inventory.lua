@@ -43,7 +43,7 @@ local MODES = {
 	{key = "trade", title = "Mark to Trade", hint = "Right-click marks or unmarks a stack. You get every marked stack when you close this window.", tip = {
 		"Right-click an item in the bags: mark it to be handed to you, or take the mark off.",
 		"Marked items show a gift. When you close this window, or open it for another bot, the bot gives you all of them, from any distance. What does not fit in your bags stays with the bot and keeps its mark.",
-		"Soulbound items cannot be marked, unless you could still trade them.",
+		"Soulbound items cannot be marked, unless you could still trade them. Class bots give nothing away: this only works on altbots.",
 		LEFT_CLICKS, LINK_CLICK}},
 	{key = "deposit", title = "Mark to Deposit", hint = "Right-click marks or unmarks a stack. It goes into the guild bank at your next visit or Deposit to Guild Bank.", tip = {
 		"Right-click an item in the bags: mark it for the guild bank, or take the mark off.",
